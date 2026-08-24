@@ -39,7 +39,7 @@ const (
 	// navidromeLogoURL is used as fallback large image when track artwork is unavailable.
 	navidromeLogoURL = "https://raw.githubusercontent.com/navidrome/website/refs/heads/master/assets/icons/logo.webp"
 
-	pauseIconURL = "https://raw.githubusercontent.com/navidrome/navidrome/800bfacfb8e85c33692373b10ddbd27388f262d2/assets/pause.png"
+	pauseIconURL = "https://raw.githubusercontent.com/navidrome/discord-rich-presence-plugin/main/assets/pause.png"
 )
 
 // Playback states from PlaybackReportRequest.State
