@@ -50,7 +50,7 @@ const (
 	statusDisplayDetails = 2 // Show details field in member list
 )
 
-const heartbeatInterval = 41 // Heartbeat interval in seconds
+const heartbeatInterval = 15 // Heartbeat interval in seconds
 
 // Discord API field length limits
 const (
