@@ -13,6 +13,9 @@ Show your track, artist, album artwork, and playback progress on your Discord pr
 
 ![Discord Rich Presence preview](https://raw.githubusercontent.com/RayneYoruka/discord-rich-presence-plugin/dev/.github/ss-richpresence.webp)
 
+![Discord Rich Presence preview](https://raw.githubusercontent.com/RayneYoruka/discord-rich-presence-plugin/dev/.github/ss-config.webp)
+
+
 ## Features
 
 - Displays the currently playing track, artist, and album.
