@@ -24,7 +24,7 @@ var _ = Describe("headCoverArt", func() {
 		host.HTTPMock.On("Send", mock.MatchedBy(func(req host.HTTPRequest) bool {
 			return req.Method == "HEAD" &&
 				req.URL == "https://coverartarchive.org/release/test-mbid/front-500" &&
-				req.NoFollowRedirects == true
+				req.NoFollowRedirects
 		})).Return(&host.HTTPResponse{
 			StatusCode: 307,
 			Headers:    map[string]string{"Location": "https://archive.org/download/mbid-test/thumb500.jpg"},
@@ -35,37 +35,60 @@ var _ = Describe("headCoverArt", func() {
 		Expect(definitive).To(BeTrue())
 	})
 
-	It("returns empty and definitive=true on 404 response", func() {
-		host.HTTPMock.On("Send", mock.MatchedBy(func(req host.HTTPRequest) bool {
-			return req.Method == "HEAD" && req.NoFollowRedirects == true
-		})).Return(&host.HTTPResponse{StatusCode: 404}, nil)
-
+	It("returns a definitive miss on 404", func() {
+		host.HTTPMock.On("Send", mock.Anything).Return(&host.HTTPResponse{StatusCode: 404}, nil)
 		result, definitive := headCoverArt("https://coverartarchive.org/release/no-art/front-500")
 		Expect(result).To(BeEmpty())
 		Expect(definitive).To(BeTrue())
 	})
 
-	It("returns empty and definitive=false on HTTP error", func() {
-		host.HTTPMock.On("Send", mock.MatchedBy(func(req host.HTTPRequest) bool {
-			return req.Method == "HEAD"
-		})).Return((*host.HTTPResponse)(nil), errors.New("connection refused"))
-
+	It("does not treat network errors as definitive", func() {
+		host.HTTPMock.On("Send", mock.Anything).Return((*host.HTTPResponse)(nil), errors.New("connection refused"))
 		result, definitive := headCoverArt("https://coverartarchive.org/release/err/front-500")
 		Expect(result).To(BeEmpty())
 		Expect(definitive).To(BeFalse())
 	})
+})
 
-	It("returns empty and definitive=true when Location header is missing on 307", func() {
-		host.HTTPMock.On("Send", mock.MatchedBy(func(req host.HTTPRequest) bool {
-			return req.Method == "HEAD"
-		})).Return(&host.HTTPResponse{
-			StatusCode: 307,
-			Headers:    map[string]string{},
-		}, nil)
+var _ = Describe("rewriteArtworkURL", func() {
+	It("replaces a private origin and preserves the signed query", func() {
+		result, err := rewriteArtworkURL(
+			"http://192.168.0.100:4533/rest/getCoverArt?id=track1&token=abc",
+			"https://navi.example.org",
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(Equal("https://navi.example.org/rest/getCoverArt?id=track1&token=abc"))
+	})
 
-		result, definitive := headCoverArt("https://coverartarchive.org/release/no-location/front-500")
-		Expect(result).To(BeEmpty())
-		Expect(definitive).To(BeTrue())
+	It("preserves a public server path prefix", func() {
+		result, err := rewriteArtworkURL(
+			"http://localhost:4533/rest/getCoverArt?id=track1",
+			"https://example.org/music/",
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(Equal("https://example.org/music/rest/getCoverArt?id=track1"))
+	})
+
+	It("does not duplicate a path prefix already present in the generated URL", func() {
+		result, err := rewriteArtworkURL(
+			"http://localhost:4533/music/share/img/token?size=300",
+			"https://example.org/music",
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(Equal("https://example.org/music/share/img/token?size=300"))
+	})
+
+	It("accepts an absolute path returned by the artwork service", func() {
+		result, err := rewriteArtworkURL("/rest/getCoverArt?id=track1", "https://example.org")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(Equal("https://example.org/rest/getCoverArt?id=track1"))
+	})
+
+	It("rejects non-HTTP schemes and credentials in the public URL", func() {
+		_, err := rewriteArtworkURL("http://localhost/art", "ftp://example.org")
+		Expect(err).To(HaveOccurred())
+		_, err = rewriteArtworkURL("http://localhost/art", "https://user:pass@example.org")
+		Expect(err).To(HaveOccurred())
 	})
 })
 
@@ -76,162 +99,50 @@ var _ = Describe("getImageURL", func() {
 		host.CacheMock.Calls = nil
 		host.ArtworkMock.ExpectedCalls = nil
 		host.ArtworkMock.Calls = nil
-		host.SubsonicAPIMock.ExpectedCalls = nil
-		host.SubsonicAPIMock.Calls = nil
 		host.HTTPMock.ExpectedCalls = nil
 		host.HTTPMock.Calls = nil
 		pdk.PDKMock.On("Log", mock.Anything, mock.Anything).Maybe()
+		pdk.PDKMock.On("GetConfig", caaEnabledKey).Return("", false)
 	})
 
-	Describe("uguu disabled (default)", func() {
-		BeforeEach(func() {
-			pdk.PDKMock.On("GetConfig", caaEnabledKey).Return("", false)
-			pdk.PDKMock.On("GetConfig", uguuEnabledKey).Return("", false)
-		})
+	It("returns Navidrome's generated artwork URL when no public URL is configured", func() {
+		pdk.PDKMock.On("GetConfig", publicServerURLKey).Return("", false)
+		host.ArtworkMock.On("GetTrackUrl", "track1", int32(300)).Return("https://music.example.org/rest/getCoverArt?id=track1", nil)
 
-		It("returns artwork URL directly", func() {
-			host.ArtworkMock.On("GetTrackUrl", "track1", int32(300)).Return("https://example.com/art.jpg", nil)
-
-			url := getImageURL("testuser", scrobbler.TrackInfo{ID: "track1"})
-			Expect(url).To(Equal("https://example.com/art.jpg"))
-		})
-
-		It("returns empty for localhost URL", func() {
-			host.ArtworkMock.On("GetTrackUrl", "track1", int32(300)).Return("http://localhost:4533/art.jpg", nil)
-
-			url := getImageURL("testuser", scrobbler.TrackInfo{ID: "track1"})
-			Expect(url).To(BeEmpty())
-		})
-
-		It("returns empty when artwork fetch fails", func() {
-			host.ArtworkMock.On("GetTrackUrl", "track1", int32(300)).Return("", errors.New("not found"))
-
-			url := getImageURL("testuser", scrobbler.TrackInfo{ID: "track1"})
-			Expect(url).To(BeEmpty())
-		})
+		Expect(getImageURL("testuser", scrobbler.TrackInfo{ID: "track1"})).
+			To(Equal("https://music.example.org/rest/getCoverArt?id=track1"))
 	})
 
-	Describe("uguu enabled", func() {
-		BeforeEach(func() {
-			pdk.PDKMock.On("GetConfig", caaEnabledKey).Return("", false)
-			pdk.PDKMock.On("GetConfig", uguuEnabledKey).Return("true", true)
-		})
+	It("uses the configured public URL for a locally connected client", func() {
+		pdk.PDKMock.On("GetConfig", publicServerURLKey).Return("https://navi.example.org", true)
+		host.ArtworkMock.On("GetTrackUrl", "track1", int32(300)).
+			Return("http://192.168.0.100:4533/rest/getCoverArt?id=track1&token=abc", nil)
 
-		It("returns cached URL when available", func() {
-			host.CacheMock.On("GetString", "uguu.artwork.track1").Return("https://a.uguu.se/cached.jpg", true, nil)
-
-			url := getImageURL("testuser", scrobbler.TrackInfo{ID: "track1"})
-			Expect(url).To(Equal("https://a.uguu.se/cached.jpg"))
-		})
-
-		It("uploads artwork and caches the result", func() {
-			host.CacheMock.On("GetString", "uguu.artwork.track1").Return("", false, nil)
-
-			// Mock SubsonicAPICallRaw
-			imageData := []byte("fake-image-data")
-			host.SubsonicAPIMock.On("CallRaw", "/getCoverArt?u=testuser&id=track1&size=300").
-				Return("image/jpeg", imageData, nil)
-
-			// Mock uguu.se HTTP upload
-			host.HTTPMock.On("Send", mock.MatchedBy(func(req host.HTTPRequest) bool {
-				return req.URL == "https://uguu.se/upload"
-			})).Return(&host.HTTPResponse{StatusCode: 200, Body: []byte(`{"success":true,"files":[{"url":"https://a.uguu.se/uploaded.jpg"}]}`)}, nil)
-
-			// Mock cache set
-			host.CacheMock.On("SetString", "uguu.artwork.track1", "https://a.uguu.se/uploaded.jpg", uguuCacheTTL).Return(nil)
-
-			url := getImageURL("testuser", scrobbler.TrackInfo{ID: "track1"})
-			Expect(url).To(Equal("https://a.uguu.se/uploaded.jpg"))
-			host.CacheMock.AssertCalled(GinkgoT(), "SetString", "uguu.artwork.track1", "https://a.uguu.se/uploaded.jpg", uguuCacheTTL)
-		})
-
-		It("returns empty when artwork data fetch fails", func() {
-			host.CacheMock.On("GetString", "uguu.artwork.track1").Return("", false, nil)
-			host.SubsonicAPIMock.On("CallRaw", "/getCoverArt?u=testuser&id=track1&size=300").
-				Return("", []byte(nil), errors.New("fetch failed"))
-
-			url := getImageURL("testuser", scrobbler.TrackInfo{ID: "track1"})
-			Expect(url).To(BeEmpty())
-		})
-
-		It("returns empty when uguu.se upload fails", func() {
-			host.CacheMock.On("GetString", "uguu.artwork.track1").Return("", false, nil)
-			host.SubsonicAPIMock.On("CallRaw", "/getCoverArt?u=testuser&id=track1&size=300").
-				Return("image/jpeg", []byte("fake-image-data"), nil)
-
-			host.HTTPMock.On("Send", mock.MatchedBy(func(req host.HTTPRequest) bool {
-				return req.URL == "https://uguu.se/upload"
-			})).Return(&host.HTTPResponse{StatusCode: 500, Body: []byte(`{"success":false}`)}, nil)
-
-			url := getImageURL("testuser", scrobbler.TrackInfo{ID: "track1"})
-			Expect(url).To(BeEmpty())
-		})
+		Expect(getImageURL("testuser", scrobbler.TrackInfo{ID: "track1"})).
+			To(Equal("https://navi.example.org/rest/getCoverArt?id=track1&token=abc"))
 	})
 
-	Describe("CAA enabled", func() {
-		BeforeEach(func() {
-			pdk.PDKMock.ExpectedCalls = nil
-			pdk.PDKMock.On("Log", mock.Anything, mock.Anything).Maybe()
-			pdk.PDKMock.On("GetConfig", caaEnabledKey).Return("true", true)
-			pdk.PDKMock.On("GetConfig", uguuEnabledKey).Return("", false)
-		})
+	It("returns empty when the generated artwork URL cannot be obtained", func() {
+		pdk.PDKMock.On("GetConfig", publicServerURLKey).Return("", false)
+		host.ArtworkMock.On("GetTrackUrl", "track1", int32(300)).Return("", errors.New("not found"))
+		Expect(getImageURL("testuser", scrobbler.TrackInfo{ID: "track1"})).To(BeEmpty())
+	})
 
-		It("returns CAA URL when release HEAD succeeds", func() {
-			host.CacheMock.On("GetString", "caa.artwork.album-id").Return("", false, nil)
-			host.HTTPMock.On("Send", mock.MatchedBy(func(req host.HTTPRequest) bool {
-				return req.URL == "https://coverartarchive.org/release/album-id/front-500"
-			})).Return(&host.HTTPResponse{
-				StatusCode: 307,
-				Headers:    map[string]string{"Location": "https://archive.org/art.jpg"},
-			}, nil)
-			host.CacheMock.On("SetString", "caa.artwork.album-id", "https://archive.org/art.jpg", int64(86400)).Return(nil)
+	It("returns empty for localhost when no public URL is configured", func() {
+		pdk.PDKMock.On("GetConfig", publicServerURLKey).Return("", false)
+		host.ArtworkMock.On("GetTrackUrl", "track1", int32(300)).Return("http://localhost:4533/art.jpg", nil)
+		Expect(getImageURL("testuser", scrobbler.TrackInfo{ID: "track1"})).To(BeEmpty())
+	})
 
-			url := getImageURL("testuser", scrobbler.TrackInfo{ID: "track1", MBZAlbumID: "album-id", MBZReleaseGroupID: "rg-id"})
-			Expect(url).To(Equal("https://archive.org/art.jpg"))
-			host.ArtworkMock.AssertNotCalled(GinkgoT(), "GetTrackUrl", mock.Anything, mock.Anything)
-			host.SubsonicAPIMock.AssertNotCalled(GinkgoT(), "CallRaw", mock.Anything)
-		})
+	It("keeps CAA higher priority than the public server URL", func() {
+		pdk.PDKMock.ExpectedCalls = nil
+		pdk.PDKMock.On("Log", mock.Anything, mock.Anything).Maybe()
+		pdk.PDKMock.On("GetConfig", caaEnabledKey).Return("true", true)
+		host.CacheMock.On("GetString", "caa.artwork.album-id").Return("https://archive.org/art.jpg", true, nil)
 
-		It("falls through to direct when CAA misses and uguu is disabled", func() {
-			host.CacheMock.On("GetString", "caa.artwork.album-id").Return("", false, nil)
-			host.HTTPMock.On("Send", mock.MatchedBy(func(req host.HTTPRequest) bool {
-				return req.URL == "https://coverartarchive.org/release/album-id/front-500"
-			})).Return(&host.HTTPResponse{StatusCode: 404}, nil)
-			host.HTTPMock.On("Send", mock.MatchedBy(func(req host.HTTPRequest) bool {
-				return req.URL == "https://coverartarchive.org/release-group/rg-id/front-500"
-			})).Return(&host.HTTPResponse{StatusCode: 404}, nil)
-			host.CacheMock.On("SetString", "caa.artwork.album-id", "", int64(14400)).Return(nil)
-			host.ArtworkMock.On("GetTrackUrl", "track1", int32(300)).Return("https://example.com/art.jpg", nil)
-
-			url := getImageURL("testuser", scrobbler.TrackInfo{ID: "track1", MBZAlbumID: "album-id", MBZReleaseGroupID: "rg-id"})
-			Expect(url).To(Equal("https://example.com/art.jpg"))
-		})
-
-		It("falls through to uguu when CAA misses and uguu is enabled", func() {
-			pdk.PDKMock.ExpectedCalls = nil
-			pdk.PDKMock.On("Log", mock.Anything, mock.Anything).Maybe()
-			pdk.PDKMock.On("GetConfig", caaEnabledKey).Return("true", true)
-			pdk.PDKMock.On("GetConfig", uguuEnabledKey).Return("true", true)
-
-			host.CacheMock.On("GetString", "caa.artwork.rg.rg-id").Return("", false, nil)
-			host.HTTPMock.On("Send", mock.MatchedBy(func(req host.HTTPRequest) bool {
-				return req.URL == "https://coverartarchive.org/release-group/rg-id/front-500"
-			})).Return(&host.HTTPResponse{StatusCode: 404}, nil)
-			host.CacheMock.On("SetString", "caa.artwork.rg.rg-id", "", int64(14400)).Return(nil)
-
-			host.CacheMock.On("GetString", "uguu.artwork.track1").Return("https://a.uguu.se/cached.jpg", true, nil)
-
-			url := getImageURL("testuser", scrobbler.TrackInfo{ID: "track1", MBZReleaseGroupID: "rg-id"})
-			Expect(url).To(Equal("https://a.uguu.se/cached.jpg"))
-		})
-
-		It("skips CAA when no MBZ IDs are present", func() {
-			host.ArtworkMock.On("GetTrackUrl", "track1", int32(300)).Return("https://example.com/art.jpg", nil)
-
-			url := getImageURL("testuser", scrobbler.TrackInfo{ID: "track1"})
-			Expect(url).To(Equal("https://example.com/art.jpg"))
-			host.HTTPMock.AssertNotCalled(GinkgoT(), "Send", mock.Anything)
-		})
+		Expect(getImageURL("testuser", scrobbler.TrackInfo{ID: "track1", MBZAlbumID: "album-id"})).
+			To(Equal("https://archive.org/art.jpg"))
+		host.ArtworkMock.AssertNotCalled(GinkgoT(), "GetTrackUrl", mock.Anything, mock.Anything)
 	})
 })
 

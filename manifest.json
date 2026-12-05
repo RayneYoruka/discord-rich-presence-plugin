@@ -1,19 +1,18 @@
 {
   "$schema": "https://raw.githubusercontent.com/navidrome/navidrome/refs/heads/master/plugins/manifest-schema.json",
   "name": "Discord Rich Presence",
-  "author": "Navidrome Team",
-  "version": "2.0.0",
+  "author": "Navidrome Team, RayneYoruka",
+  "version": "2.0.1",
   "description": "Discord Rich Presence integration for Navidrome",
-  "website": "https://github.com/navidrome/discord-rich-presence-plugin",
+  "website": "https://github.com/RayneYoruka/discord-rich-presence-plugin",
   "permissions": {
     "users": {
       "reason": "To process scrobbles on behalf of users"
     },
     "http": {
-      "reason": "To communicate with Discord API, image uploads, and ListenBrainz for track resolution",
+      "reason": "To communicate with Discord API, Cover Art Archive, and ListenBrainz for track resolution",
       "requiredHosts": [
         "discord.com",
-        "uguu.se",
         "labs.api.listenbrainz.org",
         "coverartarchive.org"
       ]
@@ -32,9 +31,6 @@
     },
     "artwork": {
       "reason": "To get track artwork URLs for rich presence display"
-    },
-    "subsonicapi": {
-      "reason": "To fetch track artwork data for image hosting upload"
     }
   },
   "config": {
@@ -72,11 +68,6 @@
           "type": "boolean",
           "title": "Use artwork from Cover Art Archive (for MusicBrainz-tagged music)",
           "description": "When enabled, attempts to fetch album artwork from the Cover Art Archive using MusicBrainz IDs. Takes priority over other artwork methods.",
-          "default": false
-        },
-        "uguuenabled": {
-          "type": "boolean",
-          "title": "Upload artwork to uguu.se (enable if Navidrome is not publicly accessible)",
           "default": false
         },
         "spotifylinks": {
@@ -132,6 +123,12 @@
               "presencestatus"
             ]
           }
+        },
+        "publicserverurl": {
+          "type": "string",
+          "title": "Public Server URL (for Discord artwork)",
+          "description": "Optional public HTTP(S) URL Discord can use to retrieve Navidrome artwork. Overrides only the artwork URL host; clients may continue connecting to a private/local Navidrome address.",
+          "default": ""
         }
       },
       "required": [
@@ -172,7 +169,7 @@
         },
         {
           "type": "Control",
-          "scope": "#/properties/uguuenabled"
+          "scope": "#/properties/publicserverurl"
         },
         {
           "type": "Control",

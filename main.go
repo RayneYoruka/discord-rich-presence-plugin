@@ -30,7 +30,7 @@ const (
 	activityNameTemplateKey = "activitynametemplate"
 	spotifyLinksKey         = "spotifylinks"
 	caaEnabledKey           = "caaenabled"
-	uguuEnabledKey          = "uguuenabled"
+	publicServerURLKey      = "publicserverurl"
 )
 
 const (

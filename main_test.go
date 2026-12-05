@@ -31,8 +31,6 @@ var _ = Describe("discordPlugin", func() {
 		host.SchedulerMock.Calls = nil
 		host.ArtworkMock.ExpectedCalls = nil
 		host.ArtworkMock.Calls = nil
-		host.SubsonicAPIMock.ExpectedCalls = nil
-		host.SubsonicAPIMock.Calls = nil
 		host.HTTPMock.ExpectedCalls = nil
 		host.HTTPMock.Calls = nil
 	})
@@ -112,6 +110,12 @@ var _ = Describe("discordPlugin", func() {
 	Describe("PlaybackReport", func() {
 		BeforeEach(func() {
 			pdk.PDKMock.On("Log", mock.Anything, mock.Anything).Maybe()
+			// PlaybackReport checks for an outstanding pause timeout before
+			// handling playing/stopped states. Most tests have no timeout, so
+			// make that cache lookup explicitly return "not found".
+			host.CacheMock.On("GetString", mock.MatchedBy(func(key string) bool {
+				return strings.HasPrefix(key, "discord.pause.timeout.")
+			})).Return("", false, nil)
 		})
 
 		baseRequest := func(state string) scrobbler.PlaybackReportRequest {
@@ -146,8 +150,8 @@ var _ = Describe("discordPlugin", func() {
 		setupConfigMocks := func() {
 			pdk.PDKMock.On("GetConfig", clientIDKey).Return("test-client-id", true)
 			pdk.PDKMock.On("GetConfig", usersKey).Return(`[{"username":"testuser","token":"test-token"}]`, true)
-			pdk.PDKMock.On("GetConfig", uguuEnabledKey).Return("", false)
 			pdk.PDKMock.On("GetConfig", caaEnabledKey).Return("", false)
+			pdk.PDKMock.On("GetConfig", publicServerURLKey).Return("", false)
 			pdk.PDKMock.On("GetConfig", activityNameKey).Return("", false)
 			pdk.PDKMock.On("GetConfig", spotifyLinksKey).Return("", false)
 		}
@@ -233,16 +237,37 @@ var _ = Describe("discordPlugin", func() {
 				setupConnectMocks()
 				setupImageMocks()
 
+				host.SchedulerMock.
+					On("ScheduleOneTime",
+						int32(120),
+						"pause_timeout",
+						"discord-pause-timeout-testuser",
+					).
+					Return("discord-pause-timeout-testuser", nil).
+					Once()
+
+				host.CacheMock.
+					On("SetString",
+						"discord.pause.timeout.testuser",
+						"scheduled",
+						int64(150),
+					).
+					Return(nil).
+					Once()
+
 				var sentPayload string
-				host.WebSocketMock.On("SendText", "testuser", mock.Anything).Run(func(args mock.Arguments) {
-					sentPayload = args.Get(1).(string)
-				}).Return(nil)
+
+				host.WebSocketMock.On("SendText", "testuser", mock.Anything).
+					Run(func(args mock.Arguments) {
+						sentPayload = args.Get(1).(string)
+					}).Return(nil)
 
 				err := plugin.PlaybackReport(baseRequest("paused"))
 				Expect(err).ToNot(HaveOccurred())
 
 				Expect(sentPayload).To(ContainSubstring(`"small_text":"Paused"`))
 				Expect(sentPayload).ToNot(ContainSubstring(`"end":`))
+
 				// Paused start = Timestamp * 1000 = 1714600000000
 				Expect(sentPayload).To(ContainSubstring(`"start":1714600000000`))
 			})
@@ -278,8 +303,8 @@ var _ = Describe("discordPlugin", func() {
 			func(configValue string, configExists bool, expectedName string, expectedDisplayType int) {
 				pdk.PDKMock.On("GetConfig", clientIDKey).Return("test-client-id", true)
 				pdk.PDKMock.On("GetConfig", usersKey).Return(`[{"username":"testuser","token":"test-token"}]`, true)
-				pdk.PDKMock.On("GetConfig", uguuEnabledKey).Return("", false)
 				pdk.PDKMock.On("GetConfig", caaEnabledKey).Return("", false)
+				pdk.PDKMock.On("GetConfig", publicServerURLKey).Return("", false)
 				pdk.PDKMock.On("GetConfig", activityNameKey).Return(configValue, configExists)
 				pdk.PDKMock.On("GetConfig", spotifyLinksKey).Return("", false)
 
@@ -307,8 +332,8 @@ var _ = Describe("discordPlugin", func() {
 			func(template string, templateExists bool, artists []scrobbler.ArtistRef, expectedName string) {
 				pdk.PDKMock.On("GetConfig", clientIDKey).Return("test-client-id", true)
 				pdk.PDKMock.On("GetConfig", usersKey).Return(`[{"username":"testuser","token":"test-token"}]`, true)
-				pdk.PDKMock.On("GetConfig", uguuEnabledKey).Return("", false)
 				pdk.PDKMock.On("GetConfig", caaEnabledKey).Return("", false)
+				pdk.PDKMock.On("GetConfig", publicServerURLKey).Return("", false)
 				pdk.PDKMock.On("GetConfig", activityNameKey).Return("Custom", true)
 				pdk.PDKMock.On("GetConfig", activityNameTemplateKey).Return(template, templateExists)
 				pdk.PDKMock.On("GetConfig", spotifyLinksKey).Return("", false)
